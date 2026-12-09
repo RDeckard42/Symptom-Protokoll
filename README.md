@@ -17,4 +17,4 @@ Voraussetzungen sind ein JDK ab Version 17 und das Android SDK mit Plattform 35 
 ./gradlew :app:assembleDebug :app:lintDebug
 ```
 
-Die installierbare APK liegt unter `app/build/outputs/apk/debug/app-debug.apk`. In GitHub Actions steht sie nach einem erfolgreichen Lauf von **Android Debug-APK** als Artefakt **Symptom-Protokoll-debug** zum Download bereit.
+Die installierbare APK liegt unter `app/build/outputs/apk/debug/app-debug.apk`. In GitHub Actions steht sie nach einem erfolgreichen Lauf von **Android Debug-APK** als Artefakt zum Download bereit. Der Name der ZIP-Datei und der enthaltenen APK endet mit dem Kurz-Commit des App-Stands.
