@@ -26,6 +26,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -36,6 +37,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
+import androidx.core.view.WindowCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
@@ -55,18 +57,51 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         val model = ViewModelProvider(this)[LogModel::class.java]
         setContent {
-            val colors = if (isSystemInDarkTheme()) {
+            val dark = when (model.theme) {
+                ThemeMode.SYSTEM -> isSystemInDarkTheme()
+                ThemeMode.LIGHT -> false
+                ThemeMode.DARK -> true
+            }
+            SideEffect {
+                WindowCompat.getInsetsController(window, window.decorView).apply {
+                    isAppearanceLightStatusBars = !dark
+                    isAppearanceLightNavigationBars = !dark
+                }
+            }
+            val colors = if (dark) {
                 darkColorScheme(primary = Color(0xFF80D5C7), primaryContainer = Color(0xFF005048))
             } else {
                 lightColorScheme(primary = Color(0xFF006A60), primaryContainer = Color(0xFF9EF2E2))
             }
-            MaterialTheme(colorScheme = colors) { LogApp(model) }
+            MaterialTheme(colorScheme = colors) {
+                CompositionLocalProvider(LocalDarkMode provides dark) { LogApp(model) }
+            }
         }
     }
 }
 
 class LogModel(application: Application) : AndroidViewModel(application) {
     private val store = LogStore(application)
+    private val settings = application.getSharedPreferences("settings", Context.MODE_PRIVATE)
+    var theme by mutableStateOf(
+        ThemeMode.entries.find { it.name == settings.getString("theme", null) } ?: ThemeMode.SYSTEM
+    )
+        private set
+    var density by mutableStateOf(
+        LogDensity.entries.find { it.name == settings.getString("density", null) } ?: LogDensity.COMPACT
+    )
+        private set
+
+    fun setThemeMode(value: ThemeMode) {
+        settings.edit().putString("theme", value.name).apply()
+        theme = value
+    }
+
+    fun setLogDensity(value: LogDensity) {
+        settings.edit().putString("density", value.name).apply()
+        density = value
+    }
+
     var symptoms by mutableStateOf(store.symptoms())
         private set
     var entries by mutableStateOf(store.entries())
@@ -98,8 +133,7 @@ class LogModel(application: Application) : AndroidViewModel(application) {
         false
     }
 
-    fun export(uri: Uri) {
-        val snapshot = entries
+    fun export(uri: Uri, snapshot: List<LogEntry>) {
         viewModelScope.launch {
             message = try {
                 withContext(Dispatchers.IO) {
@@ -126,19 +160,29 @@ class LogModel(application: Application) : AndroidViewModel(application) {
     }
 }
 
-private val dateFormat = DateTimeFormatter.ofPattern("dd.MM.yyyy", Locale.GERMANY)
-private val timeFormat = DateTimeFormatter.ofPattern("HH:mm", Locale.GERMANY)
+internal val dateFormat = DateTimeFormatter.ofPattern("dd.MM.yyyy", Locale.GERMANY)
+internal val timeFormat = DateTimeFormatter.ofPattern("HH:mm", Locale.GERMANY)
+
+private enum class LogTab { HISTORY, SYMPTOMS, SETTINGS }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun LogApp(model: LogModel) {
-    var symptomTab by rememberSaveable { mutableStateOf(false) }
+    var tab by rememberSaveable { mutableStateOf(LogTab.HISTORY) }
+    var fromDate by rememberSaveable { mutableStateOf<LocalDate?>(null) }
+    var toDate by rememberSaveable { mutableStateOf<LocalDate?>(null) }
+    var showFilter by rememberSaveable { mutableStateOf(false) }
+    var pendingFilteredExport by rememberSaveable { mutableStateOf(false) }
+    val range = DateRange(fromDate, toDate)
+    val entries = model.entries
+    val visibleEntries = remember(entries, range) { range.filter(entries) }
     var editingId by rememberSaveable { mutableStateOf<Long?>(null) }
     var deletingId by rememberSaveable { mutableStateOf<Long?>(null) }
     var showEntry by rememberSaveable { mutableStateOf(false) }
     val snackbar = remember { SnackbarHostState() }
     val export = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/csv")) {
-        if (it != null) model.export(it)
+        if (it != null) model.export(it, if (pendingFilteredExport) visibleEntries else entries)
+        pendingFilteredExport = false
     }
     val message = model.message
     LaunchedEffect(message) {
@@ -154,97 +198,77 @@ private fun LogApp(model: LogModel) {
         bottomBar = {
             NavigationBar {
                 NavigationBarItem(
-                    selected = !symptomTab, onClick = { symptomTab = false },
+                    selected = tab == LogTab.HISTORY, onClick = { tab = LogTab.HISTORY },
                     icon = { Icon(Icons.Default.DateRange, contentDescription = null) },
                     label = { Text("Protokoll") }
                 )
                 NavigationBarItem(
-                    selected = symptomTab, onClick = { symptomTab = true },
+                    selected = tab == LogTab.SYMPTOMS, onClick = { tab = LogTab.SYMPTOMS },
                     icon = { Icon(Icons.AutoMirrored.Filled.List, contentDescription = null) },
                     label = { Text("Symptome") }
+                )
+                NavigationBarItem(
+                    selected = tab == LogTab.SETTINGS, onClick = { tab = LogTab.SETTINGS },
+                    icon = { Icon(Icons.Default.Settings, contentDescription = null) },
+                    label = { Text("Einstellungen") }
                 )
             }
         },
         floatingActionButton = {
-            ExtendedFloatingActionButton(
-                onClick = {
-                    if (symptomTab || model.symptoms.isEmpty()) {
-                        symptomTab = true
-                        editingId = 0L
-                    } else {
-                        showEntry = true
-                    }
-                },
-                icon = { Icon(Icons.Default.Add, contentDescription = null) },
-                text = { Text(if (symptomTab || model.symptoms.isEmpty()) "Symptom hinzufügen" else "Eintrag hinzufügen") }
-            )
+            if (tab != LogTab.SETTINGS) {
+                val addSymptom = tab == LogTab.SYMPTOMS || model.symptoms.isEmpty()
+                ExtendedFloatingActionButton(
+                    onClick = {
+                        if (addSymptom) {
+                            tab = LogTab.SYMPTOMS
+                            editingId = 0L
+                        } else {
+                            showEntry = true
+                        }
+                    },
+                    icon = { Icon(Icons.Default.Add, contentDescription = null) },
+                    text = { Text(if (addSymptom) "Symptom hinzufügen" else "Eintrag hinzufügen") }
+                )
+            }
         }
     ) { padding ->
-        LazyColumn(
-            modifier = Modifier.fillMaxSize().padding(padding),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 96.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            if (symptomTab) {
-                item { Text("Symptome", style = MaterialTheme.typography.headlineSmall) }
-                if (model.symptoms.isEmpty()) {
-                    item { Text("Füge ein Symptom hinzu, um es im Protokoll auszuwählen.") }
+        if (tab == LogTab.SETTINGS) {
+            LogSettings(
+                modifier = Modifier.fillMaxSize().padding(padding),
+                model = model,
+                range = range,
+                visibleCount = visibleEntries.size,
+                onExport = { filtered ->
+                    pendingFilteredExport = filtered
+                    val prefix = if (filtered) "symptom-protokoll-gefiltert" else "symptom-protokoll"
+                    export.launch("$prefix-${LocalDate.now()}.csv")
                 }
-                items(model.symptoms, key = { it.id }) { symptom ->
-                    Card(modifier = Modifier.fillMaxWidth()) {
-                        ListItem(
-                            headlineContent = { Text(symptom.name) },
-                            trailingContent = {
-                                Row {
-                                    IconButton(onClick = { editingId = symptom.id }) {
-                                        Icon(Icons.Default.Edit, contentDescription = "${symptom.name} bearbeiten")
-                                    }
-                                    IconButton(onClick = { deletingId = symptom.id }) {
-                                        Icon(Icons.Default.Delete, contentDescription = "${symptom.name} entfernen")
-                                    }
-                                }
-                            }
-                        )
+            )
+        } else {
+            key(tab) {
+                LogList(
+                    modifier = Modifier.fillMaxSize().padding(padding),
+                    model = model,
+                    symptomTab = tab == LogTab.SYMPTOMS,
+                    range = range,
+                    visibleEntries = visibleEntries,
+                    onEdit = { editingId = it },
+                    onDelete = { deletingId = it },
+                    onFilter = { showFilter = true },
+                    onClearFilter = {
+                        fromDate = null
+                        toDate = null
                     }
-                }
-            } else {
-                item {
-                    Text("Verlauf", style = MaterialTheme.typography.headlineSmall)
-                    Text(
-                        when (model.entries.size) {
-                            0 -> "Keine Einträge"
-                            1 -> "1 Eintrag"
-                            else -> "${model.entries.size} Einträge"
-                        },
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    OutlinedButton(
-                        enabled = model.entries.isNotEmpty(),
-                        onClick = { export.launch("symptom-protokoll-${LocalDate.now()}.csv") }
-                    ) { Text("Als CSV exportieren") }
-                }
-                if (model.entries.isEmpty()) {
-                    item {
-                        Text(if (model.symptoms.isEmpty()) {
-                            "Lege zuerst ein Symptom für deinen ersten Eintrag an."
-                        } else {
-                            "Erfasse deinen ersten Eintrag mit einem Schweregrad."
-                        })
-                    }
-                }
-                items(model.entries) { entry ->
-                    Card(modifier = Modifier.fillMaxWidth()) {
-                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text(entry.symptom, style = MaterialTheme.typography.titleMedium)
-                            Text("${entry.time.format(dateFormat)} · ${entry.time.format(timeFormat)} Uhr")
-                            Text(
-                                "${entry.severity} von 5 · ${severityLabels[entry.severity - 1]}",
-                                color = MaterialTheme.colorScheme.primary
-                            )
-                        }
-                    }
-                }
+                )
             }
+        }
+    }
+
+    if (showFilter) {
+        DateRangeDialog(range, onDismiss = { showFilter = false }) {
+            fromDate = it.from
+            toDate = it.to
+            showFilter = false
         }
     }
 
@@ -277,6 +301,111 @@ private fun LogApp(model: LogModel) {
 }
 
 @Composable
+private fun LogList(
+    modifier: Modifier,
+    model: LogModel,
+    symptomTab: Boolean,
+    range: DateRange,
+    visibleEntries: List<LogEntry>,
+    onEdit: (Long) -> Unit,
+    onDelete: (Long) -> Unit,
+    onFilter: () -> Unit,
+    onClearFilter: () -> Unit
+) {
+    val compact = !symptomTab && model.density == LogDensity.COMPACT
+    LazyColumn(
+        modifier = modifier,
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 96.dp),
+        verticalArrangement = Arrangement.spacedBy(if (compact) 2.dp else 12.dp)
+    ) {
+        if (symptomTab) {
+            item { Text("Symptome", style = MaterialTheme.typography.headlineSmall) }
+            if (model.symptoms.isEmpty()) {
+                item { Text("Füge ein Symptom hinzu, um es im Protokoll auszuwählen.") }
+            }
+            items(model.symptoms, key = { it.id }) { symptom ->
+                Card(modifier = Modifier.fillMaxWidth()) {
+                    ListItem(
+                        headlineContent = { Text(symptom.name) },
+                        trailingContent = {
+                            Row {
+                                IconButton(onClick = { onEdit(symptom.id) }) {
+                                    Icon(Icons.Default.Edit, contentDescription = "${symptom.name} bearbeiten")
+                                }
+                                IconButton(onClick = { onDelete(symptom.id) }) {
+                                    Icon(Icons.Default.Delete, contentDescription = "${symptom.name} entfernen")
+                                }
+                            }
+                        }
+                    )
+                }
+            }
+        } else {
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text("Verlauf", style = MaterialTheme.typography.headlineSmall)
+                    Text(
+                        if (range.active) "${visibleEntries.size} von ${model.entries.size} Einträgen"
+                        else entryCount(model.entries.size),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    if (range.active) Text(range.label)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(onClick = onFilter) { Text("Zeitraum filtern") }
+                        if (range.active) {
+                            TextButton(onClick = onClearFilter) { Text("Zurücksetzen") }
+                        }
+                    }
+                }
+            }
+            if (visibleEntries.isEmpty()) {
+                item {
+                    Text(when {
+                        range.active -> "Keine Einträge im gewählten Zeitraum."
+                        model.symptoms.isEmpty() -> "Lege zuerst ein Symptom für deinen ersten Eintrag an."
+                        else -> "Erfasse deinen ersten Eintrag mit einem Schweregrad."
+                    })
+                }
+            }
+            items(visibleEntries) { entry -> EntryRow(entry, compact) }
+        }
+    }
+}
+
+@Composable
+private fun EntryRow(entry: LogEntry, compact: Boolean) {
+    val timestamp = "${entry.time.format(dateFormat)} · ${entry.time.format(timeFormat)} Uhr"
+    if (compact) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(entry.symptom, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
+                Text(
+                    "${entry.severity} von 5",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.primary
+                )
+            }
+            Text(timestamp, style = MaterialTheme.typography.bodySmall)
+        }
+        HorizontalDivider()
+    } else {
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(entry.symptom, style = MaterialTheme.typography.titleMedium)
+                Text(timestamp)
+                Text(
+                    "${entry.severity} von 5 · ${severityLabels[entry.severity - 1]}",
+                    color = MaterialTheme.colorScheme.primary
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun SymptomDialog(symptom: Symptom?, dismiss: () -> Unit, save: (String) -> Unit) {
     var name by rememberSaveable { mutableStateOf(symptom?.name.orEmpty()) }
     AlertDialog(
@@ -302,7 +431,7 @@ private fun EntryDialog(
     dismiss: () -> Unit,
     save: (Symptom, Int, LocalDateTime) -> Unit
 ) {
-    val context = LocalContext.current
+    val context = rememberPickerContext()
     var selectedId by rememberSaveable { mutableStateOf(symptoms.singleOrNull()?.id) }
     var severity by rememberSaveable { mutableIntStateOf(0) }
     var timestamp by rememberSaveable {
@@ -338,16 +467,13 @@ private fun EntryDialog(
                     }
                 }
                 OutlinedButton(onClick = {
-                    DatePickerDialog(
-                        germanContext(context),
-                        { _, year, month, day ->
-                            timestamp = LocalDateTime.of(LocalDate.of(year, month + 1, day), time.toLocalTime()).toString()
-                        }, time.year, time.monthValue - 1, time.dayOfMonth
-                    ).show()
+                    pickDate(context, time.toLocalDate()) {
+                        timestamp = LocalDateTime.of(it, time.toLocalTime()).toString()
+                    }
                 }) { Text("Datum · ${time.format(dateFormat)}") }
                 OutlinedButton(onClick = {
                     TimePickerDialog(
-                        germanContext(context),
+                        context,
                         { _, hour, minute ->
                             timestamp = LocalDateTime.of(time.toLocalDate(), LocalTime.of(hour, minute)).toString()
                         }, time.hour, time.minute, true
@@ -379,10 +505,25 @@ private fun EntryDialog(
     )
 }
 
-private fun germanContext(context: Context): Context {
-    val configuration = Configuration(context.resources.configuration)
-    configuration.setLocale(Locale.GERMANY)
-    return ContextThemeWrapper(context, 0).apply {
-        applyOverrideConfiguration(configuration)
+private val LocalDarkMode = compositionLocalOf { false }
+
+@Composable
+internal fun rememberPickerContext(): Context {
+    val context = LocalContext.current
+    val dark = LocalDarkMode.current
+    return remember(context, dark) {
+        val configuration = Configuration()
+        configuration.setLocale(Locale.GERMANY)
+        configuration.uiMode = if (dark) Configuration.UI_MODE_NIGHT_YES else Configuration.UI_MODE_NIGHT_NO
+        val theme = if (dark) android.R.style.Theme_Material else android.R.style.Theme_Material_Light
+        ContextThemeWrapper(context, theme).apply { applyOverrideConfiguration(configuration) }
     }
+}
+
+internal fun pickDate(context: Context, date: LocalDate, onSelect: (LocalDate) -> Unit) {
+    DatePickerDialog(
+        context,
+        { _, year, month, day -> onSelect(LocalDate.of(year, month + 1, day)) },
+        date.year, date.monthValue - 1, date.dayOfMonth
+    ).show()
 }

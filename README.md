@@ -1,10 +1,11 @@
 # Symptom-Protokoll
 
-Native Android-App zum Erfassen und Protokollieren von Krankheitssymptomen. Die App verwendet Kotlin, Jetpack Compose und Material 3. Sie ist auf Deutsch und folgt der Hell-/Dunkel-Einstellung des Geräts.
+Native Android-App zum Erfassen und Protokollieren von Krankheitssymptomen. Die App verwendet Kotlin, Jetpack Compose und Material 3. Sie ist auf Deutsch und folgt standardmäßig der Hell-/Dunkel-Einstellung des Geräts.
 
 - Unter **Symptome** lassen sich Symptome anlegen, umbenennen und entfernen. Frühere Einträge behalten den beim Erfassen gespeicherten Namen.
 - Unter **Protokoll** lassen sich beliebig viele Einträge pro Tag hinzufügen. Datum und Uhrzeit sind mit der aktuellen Gerätezeit vorbelegt und können geändert werden. Der Schweregrad reicht von 1 (sehr leicht) bis 5 (sehr stark).
-- **Als CSV exportieren** speichert alle Protokolleinträge am gewählten Speicherort. Die Datei enthält Datum, Uhrzeit, Symptom, Schweregrad und dessen Bezeichnung. Sie verwendet UTF-8 und Semikolon als Trennzeichen.
+- **Zeitraum filtern** blendet Einträge außerhalb des gewählten Von-bis-Zeitraums aus. Die angegebenen Kalendertage zählen vollständig mit. Ein offener Grenzwert lässt den Zeitraum in dieser Richtung unbegrenzt.
+- Unter **Einstellungen** lassen sich das Farbschema (Systemeinstellung, Hell oder Dunkel) und die Listendichte (Kompakt oder Ausführlich) dauerhaft festlegen. Dort stehen der CSV-Export des gesamten Protokolls und der CSV-Export der gefilterten Einträge zur Verfügung. Die Datei enthält Datum, Uhrzeit, Symptom, Schweregrad und dessen Bezeichnung. Sie verwendet UTF-8 und Semikolon als Trennzeichen.
 
 Die App speichert Symptomliste und Verlauf dauerhaft in einer lokalen SQLite-Datenbank. Der Eintragszähler ergibt sich aus dem gespeicherten Verlauf.
 
