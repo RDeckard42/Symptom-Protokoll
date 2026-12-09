@@ -2,7 +2,7 @@
     <application
         android:allowBackup="false"
         android:label="@string/app_name"
-        android:icon="@drawable/ic_app"
+        android:icon="@mipmap/ic_launcher"
         android:theme="@style/Theme.SymptomProtokoll">
         <activity android:name=".MainActivity" android:exported="true">
             <intent-filter>

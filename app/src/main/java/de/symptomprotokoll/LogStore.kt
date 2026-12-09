@@ -4,7 +4,6 @@ import android.content.ContentValues
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
-import java.io.Writer
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 
@@ -63,30 +62,39 @@ class LogStore(context: Context) : SQLiteOpenHelper(context, "symptom-log.db", n
     }
 
     fun addEntry(symptom: Symptom, severity: Int, time: LocalDateTime) {
-        writableDatabase.insertOrThrow("entries", null, ContentValues().apply {
-            put("symptom", symptom.name)
-            put("severity", severity)
-            put("recorded_at", time.format(DateTimeFormatter.ISO_LOCAL_DATE_TIME))
+        insertEntry(writableDatabase, LogEntry(symptom.name, severity, time))
+    }
+
+    fun importEntries(imported: List<LogEntry>): Int {
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            val existing = entries().groupingBy { it }.eachCount().toMutableMap()
+            val names = symptoms().mapTo(mutableSetOf()) { it.name }
+            var added = 0
+            // Exports are newest first. Insert oldest first to preserve order within a minute.
+            for (entry in imported.asReversed()) {
+                val matches = existing[entry] ?: 0
+                if (matches > 0) {
+                    existing[entry] = matches - 1
+                    continue
+                }
+                if (names.add(entry.symptom)) saveSymptom(null, entry.symptom)
+                insertEntry(db, entry)
+                added++
+            }
+            db.setTransactionSuccessful()
+            return added
+        } finally {
+            db.endTransaction()
+        }
+    }
+
+    private fun insertEntry(db: SQLiteDatabase, entry: LogEntry) {
+        db.insertOrThrow("entries", null, ContentValues().apply {
+            put("symptom", entry.symptom)
+            put("severity", entry.severity)
+            put("recorded_at", entry.time.format(DateTimeFormatter.ISO_LOCAL_DATE_TIME))
         })
     }
-}
-
-fun Writer.writeCsv(entries: List<LogEntry>) {
-    write("\uFEFFDatum;Uhrzeit;Symptom;Schweregrad;Bezeichnung\r\n")
-    for (entry in entries) {
-        write(listOf(
-            entry.time.toLocalDate().toString(),
-            entry.time.toLocalTime().format(DateTimeFormatter.ofPattern("HH:mm")),
-            csvText(entry.symptom),
-            entry.severity.toString(),
-            csvText(severityLabels[entry.severity - 1])
-        ).joinToString(";"))
-        write("\r\n")
-    }
-}
-
-private fun csvText(value: String): String {
-    val first = value.trimStart().firstOrNull()
-    val safe = if (first != null && first in "=+-@") "'$value" else value
-    return "\"${safe.replace("\"", "\"\"")}\""
 }

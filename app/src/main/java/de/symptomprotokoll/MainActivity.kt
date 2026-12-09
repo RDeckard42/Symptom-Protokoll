@@ -36,6 +36,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.AndroidViewModel
@@ -45,10 +47,13 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.IOException
+import java.io.InputStreamReader
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.LocalTime
+import java.time.YearMonth
 import java.time.format.DateTimeFormatter
+import java.time.temporal.IsoFields
 import java.util.Locale
 
 class MainActivity : ComponentActivity() {
@@ -133,7 +138,45 @@ class LogModel(application: Application) : AndroidViewModel(application) {
         false
     }
 
-    fun export(uri: Uri, snapshot: List<LogEntry>) {
+    var importing by mutableStateOf(false)
+        private set
+
+    fun importCsv(uri: Uri) {
+        if (importing) return
+        importing = true
+        viewModelScope.launch {
+            try {
+                val added = withContext(Dispatchers.IO) {
+                    val application = getApplication<Application>()
+                    val input = application.contentResolver.openInputStream(uri) ?: throw IOException()
+                    val imported = InputStreamReader(input, Charsets.UTF_8.newDecoder()).use {
+                        it.readLogCsv()
+                    }
+                    LogStore(application).use { it.importEntries(imported) }
+                }
+                symptoms = store.symptoms()
+                entries = store.entries()
+                message = when (added) {
+                    0 -> "Keine neuen Einträge in der CSV-Datei."
+                    1 -> "1 Eintrag importiert."
+                    else -> "$added Einträge importiert."
+                }
+            } catch (error: CsvFormatException) {
+                message = error.message
+            } catch (_: IOException) {
+                message = "Die CSV-Datei konnte nicht gelesen werden."
+            } catch (_: SecurityException) {
+                message = "Die ausgewählte Datei ist nicht zugänglich."
+            } catch (_: android.database.SQLException) {
+                message = "Die Einträge konnten nicht gespeichert werden."
+            } finally {
+                importing = false
+            }
+        }
+    }
+
+    fun export(uri: Uri) {
+        val snapshot = entries
         viewModelScope.launch {
             message = try {
                 withContext(Dispatchers.IO) {
@@ -172,7 +215,6 @@ private fun LogApp(model: LogModel) {
     var fromDate by rememberSaveable { mutableStateOf<LocalDate?>(null) }
     var toDate by rememberSaveable { mutableStateOf<LocalDate?>(null) }
     var showFilter by rememberSaveable { mutableStateOf(false) }
-    var pendingFilteredExport by rememberSaveable { mutableStateOf(false) }
     val range = DateRange(fromDate, toDate)
     val entries = model.entries
     val visibleEntries = remember(entries, range) { range.filter(entries) }
@@ -181,8 +223,10 @@ private fun LogApp(model: LogModel) {
     var showEntry by rememberSaveable { mutableStateOf(false) }
     val snackbar = remember { SnackbarHostState() }
     val export = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/csv")) {
-        if (it != null) model.export(it, if (pendingFilteredExport) visibleEntries else entries)
-        pendingFilteredExport = false
+        if (it != null) model.export(it)
+    }
+    val importCsv = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) {
+        if (it != null) model.importCsv(it)
     }
     val message = model.message
     LaunchedEffect(message) {
@@ -236,13 +280,8 @@ private fun LogApp(model: LogModel) {
             LogSettings(
                 modifier = Modifier.fillMaxSize().padding(padding),
                 model = model,
-                range = range,
-                visibleCount = visibleEntries.size,
-                onExport = { filtered ->
-                    pendingFilteredExport = filtered
-                    val prefix = if (filtered) "symptom-protokoll-gefiltert" else "symptom-protokoll"
-                    export.launch("$prefix-${LocalDate.now()}.csv")
-                }
+                onExport = { export.launch("symptom-protokoll-${LocalDate.now()}.csv") },
+                onImport = { importCsv.launch(arrayOf("text/*", "application/csv", "application/vnd.ms-excel", "application/octet-stream")) }
             )
         } else {
             key(tab) {
@@ -313,6 +352,11 @@ private fun LogList(
     onClearFilter: () -> Unit
 ) {
     val compact = !symptomTab && model.density == LogDensity.COMPACT
+    val months = remember(visibleEntries) {
+        visibleEntries.groupBy { YearMonth.from(it.time) }.mapValues { (_, entries) ->
+            entries.groupBy { it.time.get(IsoFields.WEEK_OF_WEEK_BASED_YEAR) }
+        }
+    }
     LazyColumn(
         modifier = modifier,
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 96.dp),
@@ -367,8 +411,37 @@ private fun LogList(
                     })
                 }
             }
-            items(visibleEntries) { entry -> EntryRow(entry, compact) }
+            months.forEach { (month, weeks) ->
+                item(key = "month-$month") {
+                    LogSection(month.format(monthFormat), prominent = true)
+                }
+                weeks.forEach { (week, entries) ->
+                    item(key = "week-$month-$week") {
+                        LogSection("KW $week", prominent = false)
+                    }
+                    items(entries) { entry -> EntryRow(entry, compact) }
+                }
+            }
         }
+    }
+}
+
+private val monthFormat = DateTimeFormatter.ofPattern("LLLL yyyy", Locale.GERMANY)
+
+@Composable
+private fun LogSection(label: String, prominent: Boolean) {
+    Row(
+        Modifier.fillMaxWidth().padding(top = if (prominent) 14.dp else 6.dp, bottom = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            label,
+            style = if (prominent) MaterialTheme.typography.titleMedium else MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.semantics { heading() }
+        )
+        HorizontalDivider(Modifier.weight(1f))
     }
 }
 

@@ -50,9 +50,8 @@ internal fun entryCount(count: Int): String = when (count) {
 internal fun LogSettings(
     modifier: Modifier,
     model: LogModel,
-    range: DateRange,
-    visibleCount: Int,
-    onExport: (filtered: Boolean) -> Unit
+    onExport: () -> Unit,
+    onImport: () -> Unit
 ) {
     Column(
         modifier.verticalScroll(rememberScrollState()).padding(16.dp),
@@ -73,18 +72,15 @@ internal fun LogSettings(
         }
         HorizontalDivider()
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("CSV-Export", style = MaterialTheme.typography.titleLarge)
-            OutlinedButton(onClick = { onExport(false) }, enabled = model.entries.isNotEmpty()) {
+            Text("CSV-Sicherung", style = MaterialTheme.typography.titleLarge)
+            OutlinedButton(onClick = onExport, enabled = model.entries.isNotEmpty()) {
                 Text("Gesamtes Protokoll exportieren")
             }
-            OutlinedButton(onClick = { onExport(true) }, enabled = range.active && visibleCount > 0) {
-                Text("Gefilterte Einträge exportieren")
+            OutlinedButton(onClick = onImport, enabled = !model.importing) {
+                Text("CSV importieren")
             }
-            Text(
-                if (range.active) "${range.label} · ${entryCount(visibleCount)}"
-                else "Wähle im Protokoll einen Zeitraum für den gefilterten Export.",
-                style = MaterialTheme.typography.bodyMedium
-            )
+            if (model.importing) LinearProgressIndicator(Modifier.fillMaxWidth())
+            Text("Der Import ergänzt die vorhandenen Einträge.", style = MaterialTheme.typography.bodyMedium)
         }
     }
 }
