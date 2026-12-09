@@ -206,6 +206,57 @@ class LogModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    private data class PdfSelection(
+        val entries: List<LogEntry>,
+        val filter: LogFilter,
+        val includeNotes: Boolean
+    )
+
+    private var pendingPdf: PdfSelection? = null
+
+    internal fun preparePdf(visibleEntries: List<LogEntry>, filter: LogFilter) {
+        pendingPdf = PdfSelection(visibleEntries, filter, showNotes)
+    }
+
+    internal fun finishPdf(uri: Uri?, visibleEntries: List<LogEntry>, currentFilter: LogFilter) {
+        val (selectedEntries, filter, includeNotes) =
+            pendingPdf ?: PdfSelection(visibleEntries, currentFilter, showNotes)
+        pendingPdf = null
+        if (uri == null) return
+        val summary = buildList {
+            add(entryCount(selectedEntries.size))
+            if (filter.range.active) add(filter.range.label)
+            if (filter.symptoms.isNotEmpty()) add("Symptome: " + filter.symptoms.joinToString(", "))
+        }.joinToString("\n")
+        viewModelScope.launch {
+            message = try {
+                withContext(Dispatchers.IO) {
+                    val rows = selectedEntries.map { entry ->
+                        buildString {
+                            append(entry.time.format(dateFormat))
+                            append(" · ")
+                            append(entry.time.format(timeFormat))
+                            append(" Uhr · ")
+                            append(entry.symptom)
+                            append("\nSchweregrad: ")
+                            append(severityLabels[entry.severity - 1])
+                            append(" (${entry.severity}/5)")
+                            if (includeNotes && entry.note.isNotBlank()) append("\n" + entry.note)
+                        }
+                    }
+                    val resolver = getApplication<Application>().contentResolver
+                    val output = resolver.openOutputStream(uri, "wt") ?: throw IOException()
+                    output.use { PdfList.write(it, "Symptom-Protokoll", summary, rows) }
+                }
+                "PDF-Datei gespeichert."
+            } catch (_: IOException) {
+                "Die PDF-Datei konnte nicht gespeichert werden."
+            } catch (_: SecurityException) {
+                "Der ausgewählte Speicherort ist nicht zugänglich."
+            }
+        }
+    }
+
     fun clearMessage() {
         message = null
     }
@@ -238,6 +289,9 @@ private fun LogApp(model: LogModel) {
     val snackbar = remember { SnackbarHostState() }
     val export = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/csv")) {
         if (it != null) model.export(it)
+    }
+    val exportPdf = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/pdf")) {
+        model.finishPdf(it, visibleEntries, filter)
     }
     val importCsv = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) {
         if (it != null) model.importCsv(it)
@@ -308,6 +362,10 @@ private fun LogApp(model: LogModel) {
                     onEdit = { editingId = it },
                     onDelete = { deletingId = it },
                     onFilter = { showFilter = true },
+                    onExportPdf = {
+                        model.preparePdf(visibleEntries, filter)
+                        exportPdf.launch("Symptom-Protokoll-${LocalDate.now()}.pdf")
+                    },
                     onClearFilter = {
                         fromDate = null
                         toDate = null
@@ -369,6 +427,7 @@ private fun LogList(
     onEdit: (Long) -> Unit,
     onDelete: (Long) -> Unit,
     onFilter: () -> Unit,
+    onExportPdf: () -> Unit,
     onClearFilter: () -> Unit
 ) {
     val compact = !symptomTab && model.density == LogDensity.COMPACT
@@ -422,6 +481,9 @@ private fun LogList(
                         if (filter.active) {
                             TextButton(onClick = onClearFilter) { Text("Zurücksetzen") }
                         }
+                    }
+                    OutlinedButton(onClick = onExportPdf, enabled = visibleEntries.isNotEmpty()) {
+                        Text("Liste als PDF exportieren")
                     }
                 }
             }
