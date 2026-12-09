@@ -8,7 +8,8 @@ import java.time.LocalTime
 import java.time.DateTimeException
 import java.time.format.DateTimeFormatter
 
-private val csvHeader = listOf("Datum", "Uhrzeit", "Symptom", "Schweregrad", "Bezeichnung")
+private val legacyCsvHeader = listOf("Datum", "Uhrzeit", "Symptom", "Schweregrad", "Bezeichnung")
+private val csvHeader = legacyCsvHeader + "Notiz"
 
 fun Writer.writeCsv(entries: List<LogEntry>) {
     write("\uFEFF${csvHeader.joinToString(";")}\r\n")
@@ -18,7 +19,8 @@ fun Writer.writeCsv(entries: List<LogEntry>) {
             entry.time.toLocalTime().format(DateTimeFormatter.ofPattern("HH:mm")),
             csvText(entry.symptom),
             entry.severity.toString(),
-            csvText(severityLabels[entry.severity - 1])
+            csvText(severityLabels[entry.severity - 1]),
+            csvText(entry.note)
         ).joinToString(";"))
         write("\r\n")
     }
@@ -36,8 +38,10 @@ internal fun Reader.readLogCsv(): List<LogEntry> {
     val csv = buffered()
     csv.mark(1)
     if (csv.read() != 0xFEFF) csv.reset()
-    if (csv.readRecord() != csvHeader) {
-        throw CsvFormatException("Wähle eine CSV-Datei aus Symptom-Protokoll.")
+    val columnCount = when (csv.readRecord()) {
+        csvHeader -> csvHeader.size
+        legacyCsvHeader -> legacyCsvHeader.size
+        else -> throw CsvFormatException("Wähle eine CSV-Datei aus Symptom-Protokoll.")
     }
 
     return buildList {
@@ -46,22 +50,27 @@ internal fun Reader.readLogCsv(): List<LogEntry> {
             val row = csv.readRecord() ?: break
             record++
             if (row == listOf("")) continue
-            if (row.size != csvHeader.size) throw invalidEntry(record)
+            if (row.size != columnCount) throw invalidEntry(record)
             val severity = row[3].toIntOrNull()?.takeIf { it in 1..5 } ?: throw invalidEntry(record)
-            val encodedName = row[2]
-            val nameWithoutEscape = encodedName.drop(1)
-            val name = if (encodedName.startsWith("'") &&
-                (nameWithoutEscape.startsWith("'") ||
-                    nameWithoutEscape.trimStart().firstOrNull()?.let { it in "=+-@" } == true)
-            ) nameWithoutEscape else encodedName
+            val name = row[2].fromCsvText()
             if (name.isBlank()) throw invalidEntry(record)
             val time = try {
                 LocalDateTime.of(LocalDate.parse(row[0]), LocalTime.parse(row[1]))
             } catch (_: DateTimeException) {
                 throw invalidEntry(record)
             }
-            add(LogEntry(name, severity, time.withSecond(0).withNano(0)))
+            add(LogEntry(name, severity, time.withSecond(0).withNano(0), row.getOrNull(5).orEmpty().fromCsvText()))
         }
+    }
+}
+
+private fun String.fromCsvText(): String {
+    if (!startsWith("'")) return this
+    val unescaped = drop(1)
+    return if (unescaped.startsWith("'") || unescaped.trimStart().firstOrNull()?.let { it in "=+-@" } == true) {
+        unescaped
+    } else {
+        this
     }
 }
 

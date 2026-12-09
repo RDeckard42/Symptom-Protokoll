@@ -8,11 +8,11 @@ import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 
 data class Symptom(val id: Long, val name: String)
-data class LogEntry(val symptom: String, val severity: Int, val time: LocalDateTime)
+data class LogEntry(val symptom: String, val severity: Int, val time: LocalDateTime, val note: String = "")
 
 val severityLabels = listOf("Sehr leicht", "Leicht", "Mittel", "Stark", "Sehr stark")
 
-class LogStore(context: Context) : SQLiteOpenHelper(context, "symptom-log.db", null, 1) {
+class LogStore(context: Context) : SQLiteOpenHelper(context, "symptom-log.db", null, 2) {
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL("CREATE TABLE symptoms (id INTEGER PRIMARY KEY, name TEXT NOT NULL)")
         db.execSQL(
@@ -20,12 +20,17 @@ class LogStore(context: Context) : SQLiteOpenHelper(context, "symptom-log.db", n
                 id INTEGER PRIMARY KEY,
                 symptom TEXT NOT NULL,
                 severity INTEGER NOT NULL CHECK(severity BETWEEN 1 AND 5),
-                recorded_at TEXT NOT NULL
+                recorded_at TEXT NOT NULL,
+                note TEXT NOT NULL DEFAULT ''
             )"""
         )
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+        if (oldVersion == 1 && newVersion == 2) {
+            db.execSQL("ALTER TABLE entries ADD COLUMN note TEXT NOT NULL DEFAULT ''")
+            return
+        }
         error("Keine Migration von Version $oldVersion auf $newVersion vorhanden.")
     }
 
@@ -38,12 +43,12 @@ class LogStore(context: Context) : SQLiteOpenHelper(context, "symptom-log.db", n
     }
 
     fun entries(): List<LogEntry> = readableDatabase.query(
-        "entries", arrayOf("symptom", "severity", "recorded_at"),
+        "entries", arrayOf("symptom", "severity", "recorded_at", "note"),
         null, null, null, null, "recorded_at DESC, id DESC"
     ).use { cursor ->
         buildList {
             while (cursor.moveToNext()) {
-                add(LogEntry(cursor.getString(0), cursor.getInt(1), LocalDateTime.parse(cursor.getString(2))))
+                add(LogEntry(cursor.getString(0), cursor.getInt(1), LocalDateTime.parse(cursor.getString(2)), cursor.getString(3)))
             }
         }
     }
@@ -61,8 +66,8 @@ class LogStore(context: Context) : SQLiteOpenHelper(context, "symptom-log.db", n
         writableDatabase.delete("symptoms", "id = ?", arrayOf(id.toString()))
     }
 
-    fun addEntry(symptom: Symptom, severity: Int, time: LocalDateTime) {
-        insertEntry(writableDatabase, LogEntry(symptom.name, severity, time))
+    fun addEntry(entry: LogEntry) {
+        insertEntry(writableDatabase, entry)
     }
 
     fun importEntries(imported: List<LogEntry>): Int {
@@ -94,6 +99,7 @@ class LogStore(context: Context) : SQLiteOpenHelper(context, "symptom-log.db", n
         db.insertOrThrow("entries", null, ContentValues().apply {
             put("symptom", entry.symptom)
             put("severity", entry.severity)
+            put("note", entry.note)
             put("recorded_at", entry.time.format(DateTimeFormatter.ISO_LOCAL_DATE_TIME))
         })
     }

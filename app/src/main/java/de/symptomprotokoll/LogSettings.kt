@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -33,10 +34,15 @@ internal data class DateRange(val from: LocalDate?, val to: LocalDate?) {
             else -> "Alle Zeiträume"
         }
 
+    fun includes(date: LocalDate): Boolean = (from == null || date >= from) && (to == null || date <= to)
+}
+
+internal data class LogFilter(val range: DateRange, val symptoms: Set<String>) {
+    val active: Boolean get() = range.active || symptoms.isNotEmpty()
+
     fun filter(entries: List<LogEntry>): List<LogEntry> =
         if (!active) entries else entries.filter { entry ->
-            val date = entry.time.toLocalDate()
-            (from == null || date >= from) && (to == null || date <= to)
+            range.includes(entry.time.toLocalDate()) && (symptoms.isEmpty() || entry.symptom in symptoms)
         }
 }
 
@@ -70,6 +76,15 @@ internal fun LogSettings(
                 SettingChoice(option.label, option == model.density) { model.setLogDensity(option) }
             }
         }
+        Row(
+            Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                .toggleable(model.showNotes, role = Role.Switch, onValueChange = model::setNotesVisible),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text("Notizen im Verlauf anzeigen", modifier = Modifier.weight(1f))
+            Switch(checked = model.showNotes, onCheckedChange = null)
+        }
         HorizontalDivider()
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("CSV-Sicherung", style = MaterialTheme.typography.titleLarge)
@@ -99,24 +114,27 @@ private fun SettingChoice(label: String, selected: Boolean, onSelect: () -> Unit
 }
 
 @Composable
-internal fun DateRangeDialog(
-    range: DateRange,
+internal fun LogFilterDialog(
+    filter: LogFilter,
+    symptomOptions: List<String>,
     onDismiss: () -> Unit,
-    onApply: (DateRange) -> Unit
+    onApply: (LogFilter) -> Unit
 ) {
     val context = rememberPickerContext()
-    var from by rememberSaveable { mutableStateOf(range.from) }
-    var to by rememberSaveable { mutableStateOf(range.to) }
+    var from by rememberSaveable { mutableStateOf(filter.range.from) }
+    var to by rememberSaveable { mutableStateOf(filter.range.to) }
+    var selected by rememberSaveable { mutableStateOf(ArrayList(filter.symptoms)) }
     val selection = DateRange(from, to)
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Zeitraum filtern") },
+        title = { Text("Protokoll filtern") },
         text = {
             Column(
                 Modifier.verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
+                Text("Zeitraum", style = MaterialTheme.typography.titleSmall)
                 OutlinedButton(onClick = { pickDate(context, from ?: to ?: LocalDate.now()) { from = it } }) {
                     Text("Von · ${from?.format(dateFormat) ?: "Offen"}")
                 }
@@ -128,10 +146,32 @@ internal fun DateRangeDialog(
                 if (!selection.valid) {
                     Text("Das Enddatum muss am oder nach dem Startdatum liegen.", color = MaterialTheme.colorScheme.error)
                 }
+                if (symptomOptions.isNotEmpty()) {
+                    HorizontalDivider()
+                    Text("Symptome", style = MaterialTheme.typography.titleSmall)
+                    Text(
+                        if (selected.isEmpty()) "Alle Symptome" else "${selected.size} ausgewählt",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    symptomOptions.forEach { symptom ->
+                        val checked = symptom in selected
+                        Row(
+                            Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                                .toggleable(checked, role = Role.Checkbox) { include ->
+                                    selected = ArrayList(if (include) selected + symptom else selected - symptom)
+                                },
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Checkbox(checked = checked, onCheckedChange = null)
+                            Text(symptom)
+                        }
+                    }
+                }
             }
         },
         confirmButton = {
-            TextButton(enabled = selection.valid, onClick = { onApply(selection) }) { Text("Anwenden") }
+            TextButton(enabled = selection.valid, onClick = { onApply(LogFilter(selection, selected.toSet())) }) { Text("Anwenden") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Abbrechen") } }
     )

@@ -4,9 +4,9 @@ Native Android-App zum Erfassen und Protokollieren von Krankheitssymptomen. Die 
 
 - Unter **Symptome** lassen sich Symptome anlegen, umbenennen und entfernen. Frühere Einträge behalten den beim Erfassen gespeicherten Namen.
 - Unter **Protokoll** lassen sich beliebig viele Einträge pro Tag hinzufügen. Datum und Uhrzeit sind mit der aktuellen Gerätezeit vorbelegt und können geändert werden. Der Schweregrad reicht von 1 (sehr leicht) bis 5 (sehr stark).
-- **Zeitraum filtern** blendet Einträge außerhalb des gewählten Von-bis-Zeitraums aus. Die angegebenen Kalendertage zählen vollständig mit. Ein offener Grenzwert lässt den Zeitraum in dieser Richtung unbegrenzt.
-- Der Verlauf ist in beiden Listendichten nach Kalendermonat und ISO-Kalenderwoche gegliedert.
-- Unter **Einstellungen** lassen sich Farbschema und Listendichte dauerhaft festlegen. Dort exportiert **Gesamtes Protokoll exportieren** alle Einträge als UTF-8-CSV. **CSV importieren** liest bisherige und neue Exporte der App. Der Import ergänzt Einträge und legt deren fehlende Symptome an. Bereits vorhandene Zeilen werden beim erneuten Import anhand von Symptom, Schweregrad und Zeitpunkt abgeglichen. Mehrfache gleiche Einträge bleiben bis zur jeweiligen Anzahl erhalten.
+- **Filtern** kombiniert einen optionalen Von-bis-Zeitraum mit einer Mehrfachauswahl für Symptome. Die Grenztage zählen vollständig mit. Ohne Symptomauswahl zeigt die App alle zum Zeitraum passenden Einträge.
+- Der Verlauf ist in beiden Listendichten nach Kalendermonat und ISO-Kalenderwoche gegliedert. Fünf Kreise zeigen den Schweregrad an. Nur der passende Kreis leuchtet farbig. Neue Einträge können eine optionale Notiz enthalten, die sich über die Einstellungen im Verlauf ein- und ausblenden lässt.
+- Unter **Einstellungen** lassen sich Farbschema und Listendichte dauerhaft festlegen. Dort exportiert **Gesamtes Protokoll exportieren** alle Einträge als UTF-8-CSV. **CSV importieren** liest bisherige und neue Exporte der App. Der Import ergänzt Einträge und legt deren fehlende Symptome an. Bereits vorhandene Zeilen werden beim erneuten Import anhand von Symptom, Schweregrad, Zeitpunkt und Notiz abgeglichen. Die CSV-Sicherung enthält die Notizen. Ältere Dateien lassen sich ebenfalls importieren. Mehrfache gleiche Einträge bleiben bis zur jeweiligen Anzahl erhalten.
 
 Die App speichert Symptomliste und Verlauf dauerhaft in einer lokalen SQLite-Datenbank. Der Eintragszähler ergibt sich aus dem gespeicherten Verlauf.
 

@@ -13,7 +13,10 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -36,6 +39,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -48,6 +52,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.IOException
 import java.io.InputStreamReader
+import java.text.Collator
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.LocalTime
@@ -97,6 +102,14 @@ class LogModel(application: Application) : AndroidViewModel(application) {
     )
         private set
 
+    var showNotes by mutableStateOf(settings.getBoolean("show_notes", true))
+        private set
+
+    fun setNotesVisible(value: Boolean) {
+        settings.edit().putBoolean("show_notes", value).apply()
+        showNotes = value
+    }
+
     fun setThemeMode(value: ThemeMode) {
         settings.edit().putString("theme", value.name).apply()
         theme = value
@@ -124,8 +137,8 @@ class LogModel(application: Application) : AndroidViewModel(application) {
         symptoms = store.symptoms()
     }
 
-    fun addEntry(symptom: Symptom, severity: Int, time: LocalDateTime) = change {
-        store.addEntry(symptom, severity, time)
+    fun addEntry(entry: LogEntry) = change {
+        store.addEntry(entry)
         entries = store.entries()
         message = "Eintrag gespeichert."
     }
@@ -215,9 +228,10 @@ private fun LogApp(model: LogModel) {
     var fromDate by rememberSaveable { mutableStateOf<LocalDate?>(null) }
     var toDate by rememberSaveable { mutableStateOf<LocalDate?>(null) }
     var showFilter by rememberSaveable { mutableStateOf(false) }
-    val range = DateRange(fromDate, toDate)
+    var selectedSymptoms by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
+    val filter = LogFilter(DateRange(fromDate, toDate), selectedSymptoms.toSet())
     val entries = model.entries
-    val visibleEntries = remember(entries, range) { range.filter(entries) }
+    val visibleEntries = remember(entries, filter) { filter.filter(entries) }
     var editingId by rememberSaveable { mutableStateOf<Long?>(null) }
     var deletingId by rememberSaveable { mutableStateOf<Long?>(null) }
     var showEntry by rememberSaveable { mutableStateOf(false) }
@@ -289,7 +303,7 @@ private fun LogApp(model: LogModel) {
                     modifier = Modifier.fillMaxSize().padding(padding),
                     model = model,
                     symptomTab = tab == LogTab.SYMPTOMS,
-                    range = range,
+                    filter = filter,
                     visibleEntries = visibleEntries,
                     onEdit = { editingId = it },
                     onDelete = { deletingId = it },
@@ -297,6 +311,7 @@ private fun LogApp(model: LogModel) {
                     onClearFilter = {
                         fromDate = null
                         toDate = null
+                        selectedSymptoms = arrayListOf()
                     }
                 )
             }
@@ -304,9 +319,14 @@ private fun LogApp(model: LogModel) {
     }
 
     if (showFilter) {
-        DateRangeDialog(range, onDismiss = { showFilter = false }) {
-            fromDate = it.from
-            toDate = it.to
+        val symptomOptions = remember(entries, model.symptoms) {
+            (model.symptoms.map { it.name } + entries.map { it.symptom }).distinct()
+                .sortedWith(Collator.getInstance(Locale.GERMANY))
+        }
+        LogFilterDialog(filter, symptomOptions, onDismiss = { showFilter = false }) {
+            fromDate = it.range.from
+            toDate = it.range.to
+            selectedSymptoms = ArrayList(it.symptoms)
             showFilter = false
         }
     }
@@ -333,8 +353,8 @@ private fun LogApp(model: LogModel) {
     }
 
     if (showEntry) {
-        EntryDialog(model.symptoms, { showEntry = false }) { symptom, severity, time ->
-            if (model.addEntry(symptom, severity, time)) showEntry = false
+        EntryDialog(model.symptoms, { showEntry = false }) { entry ->
+            if (model.addEntry(entry)) showEntry = false
         }
     }
 }
@@ -344,7 +364,7 @@ private fun LogList(
     modifier: Modifier,
     model: LogModel,
     symptomTab: Boolean,
-    range: DateRange,
+    filter: LogFilter,
     visibleEntries: List<LogEntry>,
     onEdit: (Long) -> Unit,
     onDelete: (Long) -> Unit,
@@ -389,14 +409,17 @@ private fun LogList(
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text("Verlauf", style = MaterialTheme.typography.headlineSmall)
                     Text(
-                        if (range.active) "${visibleEntries.size} von ${model.entries.size} Einträgen"
+                        if (filter.active) "${visibleEntries.size} von ${model.entries.size} Einträgen"
                         else entryCount(model.entries.size),
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    if (range.active) Text(range.label)
+                    if (filter.range.active) Text(filter.range.label)
+                    if (filter.symptoms.isNotEmpty()) {
+                        Text(filter.symptoms.joinToString(", "), style = MaterialTheme.typography.bodyMedium)
+                    }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(onClick = onFilter) { Text("Zeitraum filtern") }
-                        if (range.active) {
+                        OutlinedButton(onClick = onFilter) { Text("Filtern") }
+                        if (filter.active) {
                             TextButton(onClick = onClearFilter) { Text("Zurücksetzen") }
                         }
                     }
@@ -405,7 +428,7 @@ private fun LogList(
             if (visibleEntries.isEmpty()) {
                 item {
                     Text(when {
-                        range.active -> "Keine Einträge im gewählten Zeitraum."
+                        filter.active -> "Keine Einträge für die gewählten Filter."
                         model.symptoms.isEmpty() -> "Lege zuerst ein Symptom für deinen ersten Eintrag an."
                         else -> "Erfasse deinen ersten Eintrag mit einem Schweregrad."
                     })
@@ -419,7 +442,7 @@ private fun LogList(
                     item(key = "week-$month-$week") {
                         LogSection("KW $week", prominent = false)
                     }
-                    items(entries) { entry -> EntryRow(entry, compact) }
+                    items(entries) { entry -> EntryRow(entry, compact, model.showNotes) }
                 }
             }
         }
@@ -446,22 +469,20 @@ private fun LogSection(label: String, prominent: Boolean) {
 }
 
 @Composable
-private fun EntryRow(entry: LogEntry, compact: Boolean) {
+private fun EntryRow(entry: LogEntry, compact: Boolean, showNotes: Boolean) {
     val timestamp = "${entry.time.format(dateFormat)} · ${entry.time.format(timeFormat)} Uhr"
     if (compact) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(entry.symptom, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
-                Text(
-                    "${entry.severity} von 5",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.primary
-                )
+                SeverityDots(entry.severity)
             }
             Text(timestamp, style = MaterialTheme.typography.bodySmall)
+            if (showNotes && entry.note.isNotBlank()) EntryNote(entry.note)
         }
         HorizontalDivider()
     } else {
@@ -469,13 +490,42 @@ private fun EntryRow(entry: LogEntry, compact: Boolean) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(entry.symptom, style = MaterialTheme.typography.titleMedium)
                 Text(timestamp)
-                Text(
-                    "${entry.severity} von 5 · ${severityLabels[entry.severity - 1]}",
-                    color = MaterialTheme.colorScheme.primary
-                )
+                SeverityDots(entry.severity)
+                if (showNotes && entry.note.isNotBlank()) EntryNote(entry.note)
             }
         }
     }
+}
+
+private val severityColors = listOf(
+    Color(0xFF2E9C50), Color(0xFF80A631), Color(0xFFDAB019), Color(0xFFE87B24), Color(0xFFD83937)
+)
+
+@Composable
+private fun SeverityDots(severity: Int) {
+    val description = "Schweregrad $severity von ${severityColors.size} · ${severityLabels[severity - 1]}"
+    Row(
+        Modifier.semantics { contentDescription = description },
+        horizontalArrangement = Arrangement.spacedBy(5.dp)
+    ) {
+        severityColors.forEachIndexed { index, color ->
+            val fill = if (index + 1 == severity) {
+                Modifier.background(color, CircleShape)
+            } else {
+                Modifier.border(1.dp, MaterialTheme.colorScheme.outline, CircleShape)
+            }
+            Box(Modifier.size(11.dp).then(fill))
+        }
+    }
+}
+
+@Composable
+private fun EntryNote(note: String) {
+    Text(
+        note,
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant
+    )
 }
 
 @Composable
@@ -502,11 +552,12 @@ private fun SymptomDialog(symptom: Symptom?, dismiss: () -> Unit, save: (String)
 private fun EntryDialog(
     symptoms: List<Symptom>,
     dismiss: () -> Unit,
-    save: (Symptom, Int, LocalDateTime) -> Unit
+    save: (LogEntry) -> Unit
 ) {
     val context = rememberPickerContext()
     var selectedId by rememberSaveable { mutableStateOf(symptoms.singleOrNull()?.id) }
     var severity by rememberSaveable { mutableIntStateOf(0) }
+    var note by rememberSaveable { mutableStateOf("") }
     var timestamp by rememberSaveable {
         mutableStateOf(LocalDateTime.now().withSecond(0).withNano(0).toString())
     }
@@ -567,11 +618,19 @@ private fun EntryDialog(
                         }
                     }
                 }
+                OutlinedTextField(
+                    value = note,
+                    onValueChange = { note = it },
+                    label = { Text("Notiz (optional)") },
+                    minLines = 2,
+                    maxLines = 5,
+                    modifier = Modifier.fillMaxWidth()
+                )
             }
         },
         confirmButton = {
             TextButton(enabled = symptom != null && severity > 0, onClick = {
-                if (symptom != null) save(symptom, severity, time)
+                if (symptom != null) save(LogEntry(symptom.name, severity, time, note.trim()))
             }) { Text("Speichern") }
         },
         dismissButton = { TextButton(onClick = dismiss) { Text("Abbrechen") } }
