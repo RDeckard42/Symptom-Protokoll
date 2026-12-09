@@ -23,4 +23,4 @@ Die installierbare APK liegt unter `app/build/outputs/apk/debug/app-debug.apk`. 
 
 ## App-Icon
 
-Das adaptive Launcher-Icon besteht aus zwei austauschbaren Vektorebenen. `ic_brand_background.xml` enthält die blasse Vektornachzeichnung des Logos mit Grundfarbe. `ic_symptom_foreground.xml` enthält das app-spezifische Klemmbrett mit Pulslinie. Für weitere Apps lässt sich die Hintergrundebene wiederverwenden und das Vordergrundsymbol austauschen.
+Das adaptive Launcher-Icon zeigt eine große Pulslinie und unten rechts das Original-Logo `brlogo.png`. `ic_brand_badge.xml` positioniert das Logo auf etwa einem Fünftel der sichtbaren Iconbreite und reduziert seine Deckkraft. Für weitere Apps lässt sich die Logoplatzierung wiederverwenden und das Motiv in `ic_launcher_foreground.xml` austauschen.
