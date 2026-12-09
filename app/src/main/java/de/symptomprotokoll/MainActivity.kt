@@ -45,7 +45,10 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -66,6 +69,18 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         val model = ViewModelProvider(this)[LogModel::class.java]
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                snapshotFlow { model.pdfToPrint }.collect { pdf ->
+                    if (pdf != null) {
+                        model.consumePrintRequest()
+                        if (!pdf.open(this@MainActivity, "Symptom-Protokoll")) {
+                            model.printUnavailable()
+                        }
+                    }
+                }
+            }
+        }
         setContent {
             val dark = when (model.theme) {
                 ThemeMode.SYSTEM -> isSystemInDarkTheme()
@@ -213,6 +228,18 @@ class LogModel(application: Application) : AndroidViewModel(application) {
     )
 
     private var pendingPdf: PdfSelection? = null
+    internal var pdfToPrint by mutableStateOf<PdfPrint?>(null)
+        private set
+    var exportingPdf by mutableStateOf(false)
+        private set
+
+    internal fun consumePrintRequest() {
+        pdfToPrint = null
+    }
+
+    internal fun printUnavailable() {
+        message = "PDF gespeichert. Der Druckdialog konnte nicht geöffnet werden."
+    }
 
     internal fun preparePdf(visibleEntries: List<LogEntry>, filter: LogFilter) {
         pendingPdf = PdfSelection(visibleEntries, filter, showNotes)
@@ -228,9 +255,10 @@ class LogModel(application: Application) : AndroidViewModel(application) {
             if (filter.range.active) add(filter.range.label)
             if (filter.symptoms.isNotEmpty()) add("Symptome: " + filter.symptoms.joinToString(", "))
         }.joinToString("\n")
+        exportingPdf = true
         viewModelScope.launch {
-            message = try {
-                withContext(Dispatchers.IO) {
+            try {
+                val pages = withContext(Dispatchers.IO) {
                     val rows = selectedEntries.map { entry ->
                         buildString {
                             append(entry.time.format(dateFormat))
@@ -248,11 +276,13 @@ class LogModel(application: Application) : AndroidViewModel(application) {
                     val output = resolver.openOutputStream(uri, "wt") ?: throw IOException()
                     output.use { PdfList.write(it, "Symptom-Protokoll", summary, rows) }
                 }
-                "PDF-Datei gespeichert."
+                pdfToPrint = PdfPrint(uri, pages)
             } catch (_: IOException) {
-                "Die PDF-Datei konnte nicht gespeichert werden."
+                message = "Die PDF-Datei konnte nicht gespeichert werden."
             } catch (_: SecurityException) {
-                "Der ausgewählte Speicherort ist nicht zugänglich."
+                message = "Der ausgewählte Speicherort ist nicht zugänglich."
+            } finally {
+                exportingPdf = false
             }
         }
     }
@@ -482,8 +512,11 @@ private fun LogList(
                             TextButton(onClick = onClearFilter) { Text("Zurücksetzen") }
                         }
                     }
-                    OutlinedButton(onClick = onExportPdf, enabled = visibleEntries.isNotEmpty()) {
-                        Text("Liste als PDF exportieren")
+                    OutlinedButton(
+                        onClick = onExportPdf,
+                        enabled = visibleEntries.isNotEmpty() && !model.exportingPdf && model.pdfToPrint == null
+                    ) {
+                        Text("PDF speichern und drucken")
                     }
                 }
             }

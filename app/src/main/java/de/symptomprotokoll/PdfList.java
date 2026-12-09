@@ -19,7 +19,7 @@ final class PdfList {
     private static final int TOP = 88;
     private static final int BOTTOM = 784;
 
-    static void write(OutputStream output, String title, String summary, List<String> rows)
+    static int write(OutputStream output, String title, String summary, List<String> rows)
             throws IOException {
         PdfDocument document = new PdfDocument();
         try {
@@ -32,6 +32,7 @@ final class PdfList {
                 report.finishPage();
             }
             document.writeTo(output);
+            return report.pageNumber;
         } finally {
             document.close();
         }
