@@ -56,7 +56,7 @@ internal fun entryCount(count: Int): String = when (count) {
 internal fun LogSettings(
     modifier: Modifier,
     model: LogModel,
-    onConnectDrive: () -> Unit,
+    onConnectDrive: (Boolean) -> Unit,
     onExport: () -> Unit,
     onImport: () -> Unit
 ) {
@@ -105,7 +105,7 @@ internal fun LogSettings(
 }
 
 @Composable
-private fun DriveSettings(onConnect: () -> Unit) {
+private fun DriveSettings(onConnect: (Boolean) -> Unit) {
     val context = androidx.compose.ui.platform.LocalContext.current
     var status by remember(context) { mutableStateOf(DriveBackup.status(context)) }
     var connected by remember(context) { mutableStateOf(DriveBackup.enabled(context)) }
@@ -120,11 +120,11 @@ private fun DriveSettings(onConnect: () -> Unit) {
     }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("Google Drive", style = MaterialTheme.typography.titleLarge)
-        Text("Wähle Drive und dein Google-Konto in der Android-Dateiauswahl.")
+        Text("Auf weiteren Geräten dieselbe Datei in Google Drive auswählen.")
         Text(status, style = MaterialTheme.typography.bodyMedium)
-        OutlinedButton(onClick = onConnect) { Text("Google-Drive-Konto wählen") }
+        OutlinedButton(onClick = { onConnect(false) }) { Text("Vorhandene Drive-Datei verknüpfen") }
+        OutlinedButton(onClick = { onConnect(true) }) { Text("Neue Drive-Datei anlegen") }
         if (connected) {
-            OutlinedButton(onClick = { DriveBackup.request(context) }) { Text("Jetzt sichern") }
             TextButton(onClick = { DriveBackup.disconnect(context) }) { Text("Drive-Verbindung trennen") }
         }
     }

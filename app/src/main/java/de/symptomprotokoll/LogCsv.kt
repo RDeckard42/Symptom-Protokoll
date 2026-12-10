@@ -14,10 +14,25 @@ private val backupHeader = csvHeader + "Typ"
 
 internal data class LogBackup(val entries: List<LogEntry>, val catalog: List<String>?)
 
-internal fun writeDriveBackup(context: android.content.Context, writer: Writer) {
-    LogStore(context).use { store ->
-        val snapshot = store.backup()
-        writer.writeCsv(snapshot.entries, snapshot.catalog)
+private fun LogBackup.driveSnapshot(): SyncStore.Snapshot {
+    val names = (catalog ?: entries.map { it.symptom }).distinct().sortedWith(
+        compareBy<String> { it.lowercase(java.util.Locale.ROOT) }.thenBy { it }
+    )
+    val csv = java.io.StringWriter().apply { writeCsv(entries, names) }
+    return SyncStore.Snapshot(csv.toString(), entries.isEmpty() && names.isEmpty())
+}
+
+internal fun localDriveSnapshot(context: android.content.Context): SyncStore.Snapshot =
+    LogStore(context).use { it.backup().driveSnapshot() }
+
+internal fun parseDriveSnapshot(csv: String): SyncStore.Snapshot =
+    (if (csv.isEmpty()) LogBackup(emptyList(), emptyList()) else java.io.StringReader(csv).readLogCsv())
+        .driveSnapshot()
+
+internal fun replaceDriveSnapshot(context: android.content.Context, expected: String, csv: String): Boolean {
+    val backup = java.io.StringReader(csv).readLogCsv()
+    return LogStore(context).use { store ->
+        store.replaceFromDrive(backup) { it.driveSnapshot().csv() == expected }
     }
 }
 

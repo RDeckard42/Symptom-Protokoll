@@ -15,6 +15,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.layout.*
@@ -69,7 +70,6 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         val model = ViewModelProvider(this)[LogModel::class.java]
-        DriveBackup.request(this)
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.RESUMED) {
                 snapshotFlow { model.pdfToPrint }.collect { pdf ->
@@ -104,6 +104,11 @@ class MainActivity : ComponentActivity() {
             }
         }
     }
+    override fun onResume() {
+        super.onResume()
+        DriveBackup.request(this)
+    }
+
 }
 
 class LogModel(application: Application) : AndroidViewModel(application) {
@@ -143,6 +148,17 @@ class LogModel(application: Application) : AndroidViewModel(application) {
     var message by mutableStateOf<String?>(null)
         private set
 
+    private val driveListener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+        if (key == "pulled") {
+            symptoms = store.symptoms()
+            entries = store.entries()
+        }
+    }
+
+    init {
+        DriveBackup.settings(application).registerOnSharedPreferenceChangeListener(driveListener)
+    }
+
     fun saveSymptom(id: Long?, name: String) = change {
         store.saveSymptom(id, name)
         symptoms = store.symptoms()
@@ -157,6 +173,16 @@ class LogModel(application: Application) : AndroidViewModel(application) {
         store.addEntry(entry)
         entries = store.entries()
         message = "Eintrag gespeichert."
+    }
+
+    fun editEntry(id: Long, updated: LogEntry) = change {
+        store.editEntry(id, updated)
+        entries = store.entries()
+    }
+
+    fun deleteEntry(id: Long) = change {
+        store.deleteEntry(id)
+        entries = store.entries()
     }
 
     private fun change(action: () -> Unit): Boolean = try {
@@ -180,7 +206,7 @@ class LogModel(application: Application) : AndroidViewModel(application) {
                     val application = getApplication<Application>()
                     val input = application.contentResolver.openInputStream(uri) ?: throw IOException()
                     val imported = InputStreamReader(input, Charsets.UTF_8.newDecoder()).use {
-                        it.readLogCsv()
+                        DriveDocument.csvReader(it).readLogCsv()
                     }
                     LogStore(application).use { it.importEntries(imported) }
                 }
@@ -299,6 +325,7 @@ class LogModel(application: Application) : AndroidViewModel(application) {
     }
 
     override fun onCleared() {
+        DriveBackup.settings(getApplication<Application>()).unregisterOnSharedPreferenceChangeListener(driveListener)
         store.close()
         super.onCleared()
     }
@@ -323,6 +350,8 @@ private fun LogApp(model: LogModel) {
     var editingId by rememberSaveable { mutableStateOf<Long?>(null) }
     var deletingId by rememberSaveable { mutableStateOf<Long?>(null) }
     var showEntry by rememberSaveable { mutableStateOf(false) }
+    var editingEntry by rememberSaveable { mutableStateOf<Long?>(null) }
+    var deletingEntry by rememberSaveable { mutableStateOf<Long?>(null) }
     val snackbar = remember { SnackbarHostState() }
     val export = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/csv")) {
         if (it != null) model.export(it)
@@ -388,7 +417,10 @@ private fun LogApp(model: LogModel) {
             LogSettings(
                 modifier = Modifier.fillMaxSize().padding(padding),
                 model = model,
-                onConnectDrive = { drivePicker.launch(DriveBackup.createDocument("Symptom-Protokoll")) },
+                onConnectDrive = { create ->
+                    drivePicker.launch(if (create) DriveBackup.createDocument("Symptom-Protokoll")
+                        else DriveBackup.openDocument())
+                },
                 onExport = { export.launch("symptom-protokoll-${LocalDate.now()}.csv") },
                 onImport = { importCsv.launch(arrayOf("text/*", "application/csv", "application/vnd.ms-excel", "application/octet-stream")) }
             )
@@ -402,6 +434,8 @@ private fun LogApp(model: LogModel) {
                     visibleEntries = visibleEntries,
                     onEdit = { editingId = it },
                     onDelete = { deletingId = it },
+                    onEditEntry = { editingEntry = it },
+                    onDeleteEntry = { deletingEntry = it },
                     onFilter = { showFilter = true },
                     onExportPdf = {
                         model.preparePdf(visibleEntries, filter)
@@ -452,10 +486,29 @@ private fun LogApp(model: LogModel) {
     }
 
     if (showEntry) {
-        EntryDialog(model.symptoms, { showEntry = false }) { entry ->
+        EntryDialog(model.symptoms, null, { showEntry = false }) { entry ->
             if (model.addEntry(entry)) showEntry = false
         }
     }
+    model.entries.find { it.id == editingEntry }?.let { original ->
+        EntryDialog(model.symptoms, original, { editingEntry = null }) { entry ->
+            if (model.editEntry(original.id, entry)) editingEntry = null
+        }
+    }
+    model.entries.find { it.id == deletingEntry }?.let { entry ->
+        AlertDialog(
+            onDismissRequest = { deletingEntry = null },
+            title = { Text("Eintrag entfernen?") },
+            text = { Text("${entry.symptom} · ${entry.time.format(dateFormat)} · ${entry.time.format(timeFormat)} Uhr") },
+            confirmButton = {
+                TextButton(onClick = { if (model.deleteEntry(entry.id)) deletingEntry = null }) {
+                    Text("Entfernen")
+                }
+            },
+            dismissButton = { TextButton(onClick = { deletingEntry = null }) { Text("Abbrechen") } }
+        )
+    }
+
 }
 
 @Composable
@@ -467,6 +520,8 @@ private fun LogList(
     visibleEntries: List<LogEntry>,
     onEdit: (Long) -> Unit,
     onDelete: (Long) -> Unit,
+    onEditEntry: (Long) -> Unit,
+    onDeleteEntry: (Long) -> Unit,
     onFilter: () -> Unit,
     onExportPdf: () -> Unit,
     onClearFilter: () -> Unit
@@ -548,7 +603,10 @@ private fun LogList(
                     item(key = "week-$month-$week") {
                         LogSection("KW $week", prominent = false)
                     }
-                    items(entries) { entry -> EntryRow(entry, compact, model.showNotes) }
+                    items(entries, key = { it.id }) { entry ->
+                        EntryRow(entry, compact, model.showNotes,
+                            { onEditEntry(entry.id) }, { onDeleteEntry(entry.id) })
+                    }
                 }
             }
         }
@@ -575,10 +633,11 @@ private fun LogSection(label: String, prominent: Boolean) {
 }
 
 @Composable
-private fun EntryRow(entry: LogEntry, compact: Boolean, showNotes: Boolean) {
+private fun EntryRow(entry: LogEntry, compact: Boolean, showNotes: Boolean, edit: () -> Unit, remove: () -> Unit) {
+    var actions by remember { mutableStateOf(false) }
     val timestamp = "${entry.time.format(dateFormat)} · ${entry.time.format(timeFormat)} Uhr"
     if (compact) {
-        Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp)) {
+        Column(Modifier.fillMaxWidth().clickable { actions = true }.padding(horizontal = 8.dp, vertical = 6.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -598,8 +657,21 @@ private fun EntryRow(entry: LogEntry, compact: Boolean, showNotes: Boolean) {
                 Text(timestamp)
                 SeverityDots(entry.severity)
                 if (showNotes && entry.note.isNotBlank()) EntryNote(entry.note)
+                Row {
+                    TextButton(onClick = edit) { Text("Bearbeiten") }
+                    TextButton(onClick = remove) { Text("Entfernen") }
+                }
             }
         }
+    }
+    if (actions) {
+        AlertDialog(
+            onDismissRequest = { actions = false },
+            title = { Text(entry.symptom) },
+            text = { Text(timestamp) },
+            confirmButton = { TextButton(onClick = { actions = false; edit() }) { Text("Bearbeiten") } },
+            dismissButton = { TextButton(onClick = { actions = false; remove() }) { Text("Entfernen") } }
+        )
     }
 }
 
@@ -657,23 +729,25 @@ private fun SymptomDialog(symptom: Symptom?, dismiss: () -> Unit, save: (String)
 @Composable
 private fun EntryDialog(
     symptoms: List<Symptom>,
+    original: LogEntry?,
     dismiss: () -> Unit,
     save: (LogEntry) -> Unit
 ) {
     val context = rememberPickerContext()
-    var selectedId by rememberSaveable { mutableStateOf(symptoms.singleOrNull()?.id) }
-    var severity by rememberSaveable { mutableIntStateOf(0) }
-    var note by rememberSaveable { mutableStateOf("") }
+    val names = symptoms.map { it.name }.toMutableList()
+    original?.symptom?.let { if (it !in names) names.add(0, it) }
+    var symptom by rememberSaveable { mutableStateOf(original?.symptom ?: names.singleOrNull()) }
+    var severity by rememberSaveable { mutableIntStateOf(original?.severity ?: 0) }
+    var note by rememberSaveable { mutableStateOf(original?.note.orEmpty()) }
     var timestamp by rememberSaveable {
-        mutableStateOf(LocalDateTime.now().withSecond(0).withNano(0).toString())
+        mutableStateOf((original?.time ?: LocalDateTime.now().withSecond(0).withNano(0)).toString())
     }
     var expanded by remember { mutableStateOf(false) }
     val time = LocalDateTime.parse(timestamp)
-    val symptom = symptoms.find { it.id == selectedId }
 
     AlertDialog(
         onDismissRequest = dismiss,
-        title = { Text("Neuer Eintrag") },
+        title = { Text(if (original == null) "Neuer Eintrag" else "Eintrag bearbeiten") },
         text = {
             Column(
                 Modifier.verticalScroll(rememberScrollState()),
@@ -681,16 +755,16 @@ private fun EntryDialog(
             ) {
                 ExposedDropdownMenuBox(expanded = expanded, onExpandedChange = { expanded = it }) {
                     OutlinedTextField(
-                        value = symptom?.name.orEmpty(), onValueChange = {},
+                        value = symptom.orEmpty(), onValueChange = {},
                         readOnly = true, singleLine = true,
                         label = { Text("Symptom") },
                         trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded) },
                         modifier = Modifier.menuAnchor(MenuAnchorType.PrimaryNotEditable)
                     )
                     ExposedDropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-                        symptoms.forEach { option ->
-                            DropdownMenuItem(text = { Text(option.name) }, onClick = {
-                                selectedId = option.id
+                        names.forEach { option ->
+                            DropdownMenuItem(text = { Text(option) }, onClick = {
+                                symptom = option
                                 expanded = false
                             })
                         }
@@ -736,7 +810,7 @@ private fun EntryDialog(
         },
         confirmButton = {
             TextButton(enabled = symptom != null && severity > 0, onClick = {
-                if (symptom != null) save(LogEntry(symptom.name, severity, time, note.trim()))
+                symptom?.let { save(LogEntry(it, severity, time, note.trim())) }
             }) { Text("Speichern") }
         },
         dismissButton = { TextButton(onClick = dismiss) { Text("Abbrechen") } }

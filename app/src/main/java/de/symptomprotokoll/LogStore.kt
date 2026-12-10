@@ -8,7 +8,7 @@ import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 
 data class Symptom(val id: Long, val name: String)
-data class LogEntry(val symptom: String, val severity: Int, val time: LocalDateTime, val note: String = "")
+data class LogEntry(val symptom: String, val severity: Int, val time: LocalDateTime, val note: String = "", val id: Long = 0)
 
 val severityLabels = listOf("Sehr leicht", "Leicht", "Mittel", "Stark", "Sehr stark")
 
@@ -43,12 +43,12 @@ class LogStore(context: Context) : SQLiteOpenHelper(context, "symptom-log.db", n
     }
 
     fun entries(): List<LogEntry> = readableDatabase.query(
-        "entries", arrayOf("symptom", "severity", "recorded_at", "note"),
+        "entries", arrayOf("symptom", "severity", "recorded_at", "note", "id"),
         null, null, null, null, "recorded_at DESC, id DESC"
     ).use { cursor ->
         buildList {
             while (cursor.moveToNext()) {
-                add(LogEntry(cursor.getString(0), cursor.getInt(1), LocalDateTime.parse(cursor.getString(2)), cursor.getString(3)))
+                add(LogEntry(cursor.getString(0), cursor.getInt(1), LocalDateTime.parse(cursor.getString(2)), cursor.getString(3), cursor.getLong(4)))
             }
         }
     }
@@ -70,6 +70,14 @@ class LogStore(context: Context) : SQLiteOpenHelper(context, "symptom-log.db", n
         insertEntry(writableDatabase, entry)
     }
 
+    fun editEntry(id: Long, entry: LogEntry) {
+        check(writableDatabase.update("entries", values(entry), "id = ?", arrayOf(id.toString())) == 1)
+    }
+
+    fun deleteEntry(id: Long) {
+        writableDatabase.delete("entries", "id = ?", arrayOf(id.toString()))
+    }
+
     internal fun backup(): LogBackup {
         val db = writableDatabase
         db.beginTransactionNonExclusive()
@@ -82,11 +90,38 @@ class LogStore(context: Context) : SQLiteOpenHelper(context, "symptom-log.db", n
         }
     }
 
+    internal fun replaceFromDrive(backup: LogBackup, matches: (LogBackup) -> Boolean): Boolean {
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            val current = LogBackup(entries(), symptoms().map { it.name })
+            if (!matches(current)) return false
+            // Use fresh local IDs so an open editor cannot refer to a different record after a pull.
+            var id = maxOf(System.currentTimeMillis(), current.entries.maxOfOrNull { it.id } ?: 0,
+                symptoms().maxOfOrNull { it.id } ?: 0) + 1
+            db.delete("symptoms", null, null)
+            db.delete("entries", null, null)
+            backup.catalog.orEmpty().forEach { name ->
+                db.insertOrThrow("symptoms", null, ContentValues().apply {
+                    put("id", id++)
+                    put("name", name)
+                })
+            }
+            backup.entries.asReversed().forEach { entry ->
+                db.insertOrThrow("entries", null, values(entry).apply { put("id", id++) })
+            }
+            db.setTransactionSuccessful()
+            return true
+        } finally {
+            db.endTransaction()
+        }
+    }
+
     internal fun importEntries(imported: LogBackup): Int {
         val db = writableDatabase
         db.beginTransaction()
         try {
-            val existing = entries().groupingBy { it }.eachCount().toMutableMap()
+            val existing = entries().groupingBy { it.copy(id = 0) }.eachCount().toMutableMap()
             val names = symptoms().mapTo(mutableSetOf()) { it.name }
             imported.catalog?.forEach { name ->
                 if (names.add(name)) saveSymptom(null, name)
@@ -111,11 +146,13 @@ class LogStore(context: Context) : SQLiteOpenHelper(context, "symptom-log.db", n
     }
 
     private fun insertEntry(db: SQLiteDatabase, entry: LogEntry) {
-        db.insertOrThrow("entries", null, ContentValues().apply {
-            put("symptom", entry.symptom)
-            put("severity", entry.severity)
-            put("note", entry.note)
-            put("recorded_at", entry.time.format(DateTimeFormatter.ISO_LOCAL_DATE_TIME))
-        })
+        db.insertOrThrow("entries", null, values(entry))
+    }
+
+    private fun values(entry: LogEntry) = ContentValues().apply {
+        put("symptom", entry.symptom)
+        put("severity", entry.severity)
+        put("note", entry.note)
+        put("recorded_at", entry.time.format(DateTimeFormatter.ISO_LOCAL_DATE_TIME))
     }
 }
