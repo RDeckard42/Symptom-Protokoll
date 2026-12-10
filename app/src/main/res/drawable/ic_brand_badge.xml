@@ -1,0 +1,10 @@
+<inset xmlns:android="http://schemas.android.com/apk/res/android"
+    android:insetLeft="59.26%"
+    android:insetTop="60.19%"
+    android:insetRight="27.78%"
+    android:insetBottom="28.20%">
+    <bitmap
+        android:src="@drawable/brlogo"
+        android:alpha="0.82"
+        android:filter="true" />
+</inset>
