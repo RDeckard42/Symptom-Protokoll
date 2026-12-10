@@ -70,21 +70,36 @@ class LogStore(context: Context) : SQLiteOpenHelper(context, "symptom-log.db", n
         insertEntry(writableDatabase, entry)
     }
 
-    fun importEntries(imported: List<LogEntry>): Int {
+    internal fun backup(): LogBackup {
+        val db = writableDatabase
+        db.beginTransactionNonExclusive()
+        try {
+            val snapshot = LogBackup(entries(), symptoms().map { it.name })
+            db.setTransactionSuccessful()
+            return snapshot
+        } finally {
+            db.endTransaction()
+        }
+    }
+
+    internal fun importEntries(imported: LogBackup): Int {
         val db = writableDatabase
         db.beginTransaction()
         try {
             val existing = entries().groupingBy { it }.eachCount().toMutableMap()
             val names = symptoms().mapTo(mutableSetOf()) { it.name }
+            imported.catalog?.forEach { name ->
+                if (names.add(name)) saveSymptom(null, name)
+            }
             var added = 0
             // Exports are newest first. Insert oldest first to preserve order within a minute.
-            for (entry in imported.asReversed()) {
+            for (entry in imported.entries.asReversed()) {
                 val matches = existing[entry] ?: 0
                 if (matches > 0) {
                     existing[entry] = matches - 1
                     continue
                 }
-                if (names.add(entry.symptom)) saveSymptom(null, entry.symptom)
+                if (imported.catalog == null && names.add(entry.symptom)) saveSymptom(null, entry.symptom)
                 insertEntry(db, entry)
                 added++
             }

@@ -56,6 +56,7 @@ internal fun entryCount(count: Int): String = when (count) {
 internal fun LogSettings(
     modifier: Modifier,
     model: LogModel,
+    onConnectDrive: () -> Unit,
     onExport: () -> Unit,
     onImport: () -> Unit
 ) {
@@ -96,6 +97,35 @@ internal fun LogSettings(
             }
             if (model.importing) LinearProgressIndicator(Modifier.fillMaxWidth())
             Text("Der Import ergänzt die vorhandenen Einträge.", style = MaterialTheme.typography.bodyMedium)
+        }
+        HorizontalDivider()
+        DriveSettings(onConnectDrive)
+
+    }
+}
+
+@Composable
+private fun DriveSettings(onConnect: () -> Unit) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    var status by remember(context) { mutableStateOf(DriveBackup.status(context)) }
+    var connected by remember(context) { mutableStateOf(DriveBackup.enabled(context)) }
+    DisposableEffect(context) {
+        val preferences = DriveBackup.settings(context)
+        val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, _ ->
+            status = DriveBackup.status(context)
+            connected = DriveBackup.enabled(context)
+        }
+        preferences.registerOnSharedPreferenceChangeListener(listener)
+        onDispose { preferences.unregisterOnSharedPreferenceChangeListener(listener) }
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("Google Drive", style = MaterialTheme.typography.titleLarge)
+        Text("Wähle Drive und dein Google-Konto in der Android-Dateiauswahl.")
+        Text(status, style = MaterialTheme.typography.bodyMedium)
+        OutlinedButton(onClick = onConnect) { Text("Google-Drive-Konto wählen") }
+        if (connected) {
+            OutlinedButton(onClick = { DriveBackup.request(context) }) { Text("Jetzt sichern") }
+            TextButton(onClick = { DriveBackup.disconnect(context) }) { Text("Drive-Verbindung trennen") }
         }
     }
 }

@@ -11,6 +11,12 @@ Native Android-App zum Erfassen und Protokollieren von Krankheitssymptomen. Die 
 
 Die App speichert Symptomliste und Verlauf dauerhaft in einer lokalen SQLite-Datenbank. Der Eintragszähler ergibt sich aus dem gespeicherten Verlauf.
 
+## Google Drive
+
+Unter **Einstellungen → Google Drive → Google-Drive-Konto wählen** in der Android-Dateiauswahl Drive, das gewünschte Konto und den Ordner auswählen. Die App legt beim Verbinden eine eigene CSV-Datei an und übergibt ihr nach lokalen Änderungen eine aktualisierte Sicherung. Bei fehlender Verbindung bleiben die Daten lokal verfügbar. Der Status und **Jetzt sichern** stehen in den Einstellungen.
+
+Auf einem anderen Gerät kann die Sicherung über **CSV importieren** aus Drive eingelesen werden. Jedes Gerät legt beim Verbinden eine eigene Sicherungsdatei an. **Drive-Verbindung trennen** stoppt die automatische Sicherung. Die angelegte Datei bleibt in Drive erhalten.
+
 ## Lokal bauen
 
 Voraussetzungen sind ein JDK ab Version 17 und das Android SDK mit Plattform 35 und Build Tools 35.0.0. Die App läuft ab Android 8 (API 26).

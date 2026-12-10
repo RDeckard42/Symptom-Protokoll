@@ -69,6 +69,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         val model = ViewModelProvider(this)[LogModel::class.java]
+        DriveBackup.request(this)
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.RESUMED) {
                 snapshotFlow { model.pdfToPrint }.collect { pdf ->
@@ -160,6 +161,7 @@ class LogModel(application: Application) : AndroidViewModel(application) {
 
     private fun change(action: () -> Unit): Boolean = try {
         action()
+        DriveBackup.request(getApplication<Application>())
         true
     } catch (_: android.database.SQLException) {
         message = "Die Änderung konnte nicht gespeichert werden."
@@ -184,6 +186,7 @@ class LogModel(application: Application) : AndroidViewModel(application) {
                 }
                 symptoms = store.symptoms()
                 entries = store.entries()
+                DriveBackup.request(getApplication<Application>())
                 message = when (added) {
                     0 -> "Keine neuen Einträge in der CSV-Datei."
                     1 -> "1 Eintrag importiert."
@@ -287,6 +290,10 @@ class LogModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun connectDrive(result: android.content.Intent) {
+        DriveBackup.connect(getApplication<Application>(), result)?.let { message = it }
+    }
+
     fun clearMessage() {
         message = null
     }
@@ -325,6 +332,9 @@ private fun LogApp(model: LogModel) {
     }
     val importCsv = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) {
         if (it != null) model.importCsv(it)
+    }
+    val drivePicker = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        if (it.resultCode == android.app.Activity.RESULT_OK) it.data?.let(model::connectDrive)
     }
     val message = model.message
     LaunchedEffect(message) {
@@ -378,6 +388,7 @@ private fun LogApp(model: LogModel) {
             LogSettings(
                 modifier = Modifier.fillMaxSize().padding(padding),
                 model = model,
+                onConnectDrive = { drivePicker.launch(DriveBackup.createDocument("Symptom-Protokoll")) },
                 onExport = { export.launch("symptom-protokoll-${LocalDate.now()}.csv") },
                 onImport = { importCsv.launch(arrayOf("text/*", "application/csv", "application/vnd.ms-excel", "application/octet-stream")) }
             )

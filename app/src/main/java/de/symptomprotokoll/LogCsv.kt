@@ -10,9 +10,21 @@ import java.time.format.DateTimeFormatter
 
 private val legacyCsvHeader = listOf("Datum", "Uhrzeit", "Symptom", "Schweregrad", "Bezeichnung")
 private val csvHeader = legacyCsvHeader + "Notiz"
+private val backupHeader = csvHeader + "Typ"
 
-fun Writer.writeCsv(entries: List<LogEntry>) {
-    write("\uFEFF${csvHeader.joinToString(";")}\r\n")
+internal data class LogBackup(val entries: List<LogEntry>, val catalog: List<String>?)
+
+internal fun writeDriveBackup(context: android.content.Context, writer: Writer) {
+    LogStore(context).use { store ->
+        val snapshot = store.backup()
+        writer.writeCsv(snapshot.entries, snapshot.catalog)
+    }
+}
+
+fun Writer.writeCsv(entries: List<LogEntry>, catalog: List<String>? = null) {
+    val header = if (catalog == null) csvHeader else backupHeader
+    write("\uFEFF${header.joinToString(";")}\r\n")
+    catalog?.forEach { name -> write(";;${csvText(name)};;;;Symptom\r\n") }
     for (entry in entries) {
         write(listOf(
             entry.time.toLocalDate().toString(),
@@ -22,6 +34,7 @@ fun Writer.writeCsv(entries: List<LogEntry>) {
             csvText(severityLabels[entry.severity - 1]),
             csvText(entry.note)
         ).joinToString(";"))
+        if (catalog != null) write(";Eintrag")
         write("\r\n")
     }
 }
@@ -34,34 +47,45 @@ private fun csvText(value: String): String {
 
 internal class CsvFormatException(message: String) : IllegalArgumentException(message)
 
-internal fun Reader.readLogCsv(): List<LogEntry> {
+internal fun Reader.readLogCsv(): LogBackup {
     val csv = buffered()
     csv.mark(1)
     if (csv.read() != 0xFEFF) csv.reset()
-    val columnCount = when (csv.readRecord()) {
-        csvHeader -> csvHeader.size
-        legacyCsvHeader -> legacyCsvHeader.size
+    val header = csv.readRecord() ?: throw CsvFormatException("Die CSV-Datei ist leer.")
+    val columnCount = when (header) {
+        csvHeader, legacyCsvHeader, backupHeader -> header.size
         else -> throw CsvFormatException("Wähle eine CSV-Datei aus Symptom-Protokoll.")
     }
-
-    return buildList {
-        var record = 1
-        while (true) {
-            val row = csv.readRecord() ?: break
-            record++
-            if (row == listOf("")) continue
-            if (row.size != columnCount) throw invalidEntry(record)
-            val severity = row[3].toIntOrNull()?.takeIf { it in 1..5 } ?: throw invalidEntry(record)
-            val name = row[2].fromCsvText()
-            if (name.isBlank()) throw invalidEntry(record)
-            val time = try {
-                LocalDateTime.of(LocalDate.parse(row[0]), LocalTime.parse(row[1]))
-            } catch (_: DateTimeException) {
-                throw invalidEntry(record)
+    val catalog = if (header == backupHeader) mutableListOf<String>() else null
+    val entries = mutableListOf<LogEntry>()
+    var record = 1
+    while (true) {
+        val row = csv.readRecord() ?: break
+        record++
+        if (row == listOf("")) continue
+        if (row.size != columnCount) throw invalidEntry(record)
+        val name = row[2].fromCsvText()
+        if (name.isBlank()) throw invalidEntry(record)
+        if (catalog != null) {
+            when (row[6]) {
+                "Symptom" -> {
+                    if (listOf(0, 1, 3, 4, 5).any { row[it].isNotEmpty() }) throw invalidEntry(record)
+                    catalog.add(name)
+                    continue
+                }
+                "Eintrag" -> Unit
+                else -> throw invalidEntry(record)
             }
-            add(LogEntry(name, severity, time.withSecond(0).withNano(0), row.getOrNull(5).orEmpty().fromCsvText()))
         }
+        val severity = row[3].toIntOrNull()?.takeIf { it in 1..5 } ?: throw invalidEntry(record)
+        val time = try {
+            LocalDateTime.of(LocalDate.parse(row[0]), LocalTime.parse(row[1]))
+        } catch (_: DateTimeException) {
+            throw invalidEntry(record)
+        }
+        entries.add(LogEntry(name, severity, time.withSecond(0).withNano(0), row.getOrNull(5).orEmpty().fromCsvText()))
     }
+    return LogBackup(entries, catalog)
 }
 
 private fun String.fromCsvText(): String {
